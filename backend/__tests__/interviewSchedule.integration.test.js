@@ -4,6 +4,7 @@ const RecruitmentRound = require("../models/RecruitmentRound");
 const Group = require("../models/Group");
 const Room = require("../models/Room");
 const Evaluation = require("../models/Evaluation");
+const AuditLog = require("../models/AuditLog");
 const CaseGroupEditLog = require("../models/CaseGroupEditLog");
 const { ensureRound } = require("../services/recruitmentRounds");
 const { finalizeRound, loadPreview, saveEvaluation } = require("../services/roundFinalization");
@@ -13,6 +14,7 @@ const uri = process.env.MONGO_TEST_URI;
 const local = uri && /^mongodb:\/\/(127\.0\.0\.1|localhost):\d+\//.test(uri);
 const cycle = "2030-winter";
 const actor = "board@example.test";
+const grader = "assigned-grader@example.test";
 const slot = "2030-02-15T14:00";
 const nextSlot = "2030-02-16T15:30";
 const models = [Application, RecruitmentRound, Group, Room, Evaluation, CaseGroupEditLog];
@@ -22,8 +24,8 @@ const models = [Application, RecruitmentRound, Group, Room, Evaluation, CaseGrou
     const endpoint = new URL(uri);
     endpoint.pathname = "/interview_schedule_test_" + process.pid;
     await mongoose.connect(endpoint.toString(), { autoIndex: false });
-    for (const model of models) await model.createIndexes();
-  });
+    for (const model of [...models, AuditLog]) await model.createIndexes();
+  }, 30000);
   afterAll(async () => { await mongoose.connection.dropDatabase(); await mongoose.disconnect(); });
   beforeEach(async () => { for (const model of models) await model.deleteMany({}); });
 
@@ -37,13 +39,13 @@ const models = [Application, RecruitmentRound, Group, Room, Evaluation, CaseGrou
   async function caseNight() {
     const round = await ensureRound(cycle, "case-night");
     const passer = await applicant("Passer"), other = await applicant("Other");
-    const room = await Room.create({ cycle, roundId: round._id, name: "Blue", location: "Level 2", timeSlot: "A", capacity: 4 });
+    const room = await Room.create({ cycle, roundId: round._id, name: "Blue", location: "Level 2", timeSlot: "A", capacity: 4, casers: [grader] });
     await Group.create({ cycle, roundId: round._id, roomId: room._id, groupId: "Tech-A-1", candidateType: "Tech", timeSlot: "A",
       timeSlotDisplay: "6–7 PM", groupNumber: 1, members: [passer, other].map(person => ({
         applicationId: person._id, applicantName: person.fullName, applicantEmail: person.email, assignedBy: actor,
       })) });
     // Both receive a passing vote; only the board's final decision grants eligibility.
-    for (const person of [passer, other]) await saveEvaluation(round, { applicationId: String(person._id), result: "Pass" }, actor);
+    for (const person of [passer, other]) await saveEvaluation(round, { applicationId: String(person._id), result: "Pass" }, grader, { assignedRoomOnly: true });
     return { round, passer, other, decisions: [{ applicationId: String(passer._id), result: "Pass" }, { applicationId: String(other._id), result: "Fail" }] };
   }
 
@@ -53,8 +55,9 @@ const models = [Application, RecruitmentRound, Group, Room, Evaluation, CaseGrou
     await publishSchedule(cycle, "case-night", actor);
     const caseSchedule = { kind: "case-night", when: "6–7 PM", group: "Tech-A-1", room: "Blue", location: "Level 2" };
     expect(await applicantSchedule(cycle, passer.email)).toEqual([caseSchedule]);
-    const preview = await loadPreview(round, decisions);
-    await finalizeRound(round, decisions, preview.fingerprint, actor);
+    const publishedRound = await RecruitmentRound.findById(round._id);
+    const preview = await loadPreview(publishedRound, decisions);
+    await finalizeRound(publishedRound, decisions, preview.fingerprint, actor);
     await Application.updateOne({ _id: other._id }, { $set: { status: "Final Interview - Yes" } });
     const board = await schedulingBoard(cycle, "final-interview");
     expect(board.applicants.map(row => row.name)).toEqual(["Passer"]);
@@ -73,7 +76,7 @@ const models = [Application, RecruitmentRound, Group, Room, Evaluation, CaseGrou
     await saveInterviewSlots(cycle, [{ id: entry.id, previousSlot: slot, slot: nextSlot }], actor);
     expect((await Group.findById(groups[0]._id)).roomId).toBeNull();
     await expect(saveInterviewSlots(cycle, [{ id: entry.id, previousSlot: slot, slot }], actor)).rejects.toMatchObject({ status: 409 });
-    const room = await Room.create({ cycle, roundId, name: "Green", location: "Main hall", timeSlot: nextSlot, capacity: 1, notes: "internal" });
+    const room = await Room.create({ cycle, roundId, name: "Green", location: "Main hall", timeSlot: nextSlot, capacity: 1, notes: "internal", casers: [grader] });
     await Group.updateOne({ _id: groups[0]._id }, { $set: { roomId: room._id } });
     await publishSchedule(cycle, "final-interview", actor);
     expect(await applicantSchedule(cycle, passer.email)).toEqual([caseSchedule, {
@@ -82,7 +85,8 @@ const models = [Application, RecruitmentRound, Group, Room, Evaluation, CaseGrou
     expect(await applicantSchedule(cycle, other.email)).toEqual([caseSchedule]);
     expect(await applicantSchedule("2031-winter", passer.email)).toEqual([]);
     const interview = await RecruitmentRound.findById(roundId);
-    await saveEvaluation(interview, { applicationId: entry.id, result: "Pass" }, actor);
+    await saveEvaluation(interview, { applicationId: entry.id, result: "Pass" }, grader, { assignedRoomOnly: true });
+    expect(await AuditLog.countDocuments({ roundId, applicationId: passer._id, actor: grader, action: "evaluation.saved" })).toBe(1);
     const interviewDecisions = [{ applicationId: entry.id, result: "Pass" }];
     const finalPreview = await loadPreview(interview, interviewDecisions);
     await finalizeRound(interview, interviewDecisions, finalPreview.fingerprint, actor);
