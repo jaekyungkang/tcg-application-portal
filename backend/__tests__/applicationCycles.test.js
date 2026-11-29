@@ -12,6 +12,7 @@ jest.mock('../models/Application', () => {
 jest.mock('../config/s3Config', () => ({ s3: {}, S3_CONFIG: { uploadSettings: { maxFileSize: 1024, allowedMimeTypes: [] } }, isS3Configured: () => false }));
 const express = require('express');
 const Application = require('../models/Application');
+const { LOCKED_STATUSES } = require('../utils/applicationStatus');
 const Admin = require('../models/Admin');
 const routes = require('../routes/applications');
 let server, base;
@@ -49,7 +50,9 @@ test('applicant lookup and edit stay in active cycle despite overrides', async (
   expect((await request(`/email/${email}?cycle=2026-fall`)).status).toBe(200);
   expect(Application.findOne).toHaveBeenLastCalledWith({ cycle: '2027-winter', email });
   expect((await request(`/email/${email}?cycle=2026-fall`, 'PUT', { cycle: '2026-fall', fullName: 'Changed' })).status).toBe(200);
-  expect(Application.findOneAndUpdate.mock.calls[0][0]).toEqual({ cycle: '2027-winter', email });
+  expect(Application.findOneAndUpdate.mock.calls[0][0]).toEqual({
+    cycle: '2027-winter', email, status: { $nin: LOCKED_STATUSES }
+  });
   expect(Application.findOneAndUpdate.mock.calls[0][1]).not.toHaveProperty('cycle');
 });
 test.each(['/all', '/', '/export-by-status?statuses=Under%20Review'])('board list/export scopes selected cycle: %s', async path => {
