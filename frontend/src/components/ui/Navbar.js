@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { Link as RouterLink, useNavigate, useLocation } from "react-router-dom";
-import { Flex, Box, Link, Button, Image } from "@chakra-ui/react";
+import { Flex, Box, Link, Button, Image, Portal, useBreakpointValue } from "@chakra-ui/react";
 import { auth, provider, getSignInErrorMessage } from "../../Pages/Home/firebaseConfig";
 import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
 import axios from "axios";
 import API_BASE_URL from "../../config/api";
-import { FiMenu, FiX } from "react-icons/fi";
+import { FiMenu } from "react-icons/fi";
+import { DrawerBackdrop, DrawerBody, DrawerCloseTrigger, DrawerContent, DrawerHeader, DrawerRoot, DrawerTitle, DrawerTrigger } from "./drawer";
 import TCGLogo from "../../assets/Images/TCGLogo.png";
 
 // Registers the signed-in user and returns their role. Both calls carry the Firebase ID token;
@@ -39,11 +40,12 @@ const Navbar = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const isDesktop = useBreakpointValue({ base: false, md: true });
 
-  // Close the mobile menu whenever the page changes
+  // Release the drawer's focus trap when navigating or switching to the desktop navbar.
   useEffect(() => {
     setIsMenuOpen(false);
-  }, [location.pathname]);
+  }, [location.pathname, isDesktop]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
@@ -209,30 +211,24 @@ const Navbar = () => {
         <Flex display={{ base: "none", md: "flex" }} align="center">
           {renderActions(false)}
         </Flex>
-        <Button
-          display={{ base: "flex", md: "none" }}
-          onClick={() => setIsMenuOpen((open) => !open)}
-          aria-label={isMenuOpen ? "Close menu" : "Open menu"}
-          aria-expanded={isMenuOpen}
-          aria-controls="mobile-nav-menu"
-          variant="ghost"
-          color="#20354a"
-          fontSize="24px"
-        >
-          {isMenuOpen ? <FiX /> : <FiMenu />}
-        </Button>
+        <DrawerRoot open={isMenuOpen} onOpenChange={({ open }) => setIsMenuOpen(open)}
+          placement="end" lazyMount unmountOnExit>
+          <DrawerTrigger asChild>
+            <Button display={{ base: "flex", md: "none" }} aria-label="Open menu"
+              variant="ghost" color="#20354a" fontSize="24px">
+              <FiMenu />
+            </Button>
+          </DrawerTrigger>
+          <Portal><DrawerBackdrop /></Portal>
+          <DrawerContent maxWidth="min(20rem, 100vw)" aria-describedby={undefined}>
+            <DrawerHeader><DrawerTitle>Navigation</DrawerTitle></DrawerHeader>
+            <DrawerBody>
+              <Flex direction="column" gap="0.75rem">{renderActions(true)}</Flex>
+            </DrawerBody>
+            <DrawerCloseTrigger aria-label="Close menu" />
+          </DrawerContent>
+        </DrawerRoot>
       </Flex>
-      {isMenuOpen && (
-        <Flex
-          id="mobile-nav-menu"
-          display={{ base: "flex", md: "none" }}
-          direction="column"
-          gap="0.75rem"
-          padding="0 1rem 1rem"
-        >
-          {renderActions(true)}
-        </Flex>
-      )}
     </Box>
   );
 };
