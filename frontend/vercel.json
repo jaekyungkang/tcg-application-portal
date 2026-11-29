@@ -42,6 +42,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/associate/rounds/:path*",
+      "destination": "/index.html"
+    },
+    {
       "source": "/application/:id",
       "destination": "/index.html"
     }
