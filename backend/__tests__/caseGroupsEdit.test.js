@@ -56,3 +56,13 @@ test("invalid round kind and cycle rejected before DB access", async () => {
   expect((await request("POST", "/round/finalize?cycle=%24ne")).status).toBe(400);
   expect(findRound).not.toHaveBeenCalled();
 });
+
+test("an explicitly permitted grader uses the verified account and room restriction", async () => {
+  const round = { _id: "round", cycle: "2027-winter" };
+  findRound.mockResolvedValue(round);
+  Admin.findOne.mockResolvedValue({ role: "admin", permissions: { canGrade: true } });
+  const input = { applicationId: "abc", result: "Pass" };
+  saveEvaluation.mockResolvedValue({ result: "Pass" });
+  expect((await request("PUT", "/round/evaluations", input)).status).toBe(200);
+  expect(saveEvaluation).toHaveBeenCalledWith(round, input, "board@example.test", { assignedRoomOnly: true });
+});

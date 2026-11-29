@@ -1,5 +1,7 @@
 const crypto = require("crypto");
 const mongoose = require("mongoose");
+const { recordAudit, recordStatusChanges } = require("./auditLog");
+const Room = require("../models/Room");
 const Group = require("../models/Group");
 const Evaluation = require("../models/Evaluation");
 const Application = require("../models/Application");
@@ -68,6 +70,7 @@ const finalizeRound = async (round, decisions, fingerprint, adminEmail) => {
       update: { $set: { status: change.to }, $push: { statusHistory: { status: change.to, changedBy: adminEmail, changedAt: now, notes: `${locked.name} finalized: board decision ${change.result}.` } } }
     } })), { session });
     if (result.matchedCount !== preview.changes.length) throw httpError(409, "Applicant statuses changed. Preview again.");
+    await recordStatusChanges(preview.changes, locked, adminEmail, session);
     await Evaluation.updateMany({ roundId: locked._id, cycle: locked.cycle }, { $set: { locked: true } }, { session });
     await RecruitmentRound.updateOne({ _id: locked._id }, { $set: { status: "finalized", finalizedAt: now, finalizedBy: adminEmail } }, { session });
     await CaseGroupEditLog.create([{ cycle: locked.cycle, roundId: locked._id, action: "finalize", to: `${preview.changes.length} decisions`, by: adminEmail }], { session });
@@ -76,14 +79,27 @@ const finalizeRound = async (round, decisions, fingerprint, adminEmail) => {
 };
 
 // Other grading surfaces must call this function so a concurrent finalization cannot be bypassed.
-const saveEvaluation = async (round, { applicationId, result, notes = "" }, evaluator) => {
+const saveEvaluation = async (round, { applicationId, result, notes = "" }, evaluator, { assignedRoomOnly = false } = {}) => {
   if (!mongoose.isValidObjectId(applicationId) || !["Pass", "Fail"].includes(result) || typeof notes !== "string" || notes.length > 10000) throw httpError(400, "Provide an applicant, Pass or Fail, and notes of at most 10,000 characters.");
   return withRoundTransaction(round._id, async (locked, session) => {
     const group = await Group.findOne({ roundId: locked._id, cycle: locked.cycle, "members.applicationId": applicationId }).session(session);
     if (!group || group.members.find((m) => String(m.applicationId) === String(applicationId))?.status === "Cancelled") throw httpError(404, "Applicant is not assigned to this round.");
+    if (assignedRoomOnly && (!group.roomId || !await Room.exists({
+      _id: group.roomId, roundId: locked._id, cycle: locked.cycle, casers: evaluator.toLowerCase()
+    }).session(session))) throw httpError(403, "You can grade applicants in your assigned room only.");
     const app = await Application.exists({ _id: applicationId, cycle: locked.cycle }).session(session);
     if (!app) throw httpError(404, "Applicant is not in this cycle.");
-    return Evaluation.findOneAndUpdate({ roundId: locked._id, applicationId, evaluator, locked: false }, { $set: { cycle: locked.cycle, groupId: group._id, result, notes } }, { session, upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true });
+    const key = { roundId: locked._id, applicationId, evaluator: evaluator.toLowerCase() };
+    const previous = await Evaluation.findOne(key).session(session);
+    if (previous?.locked) throw httpError(409, "This evaluation is locked.");
+    if (previous && previous.result === result && previous.notes === notes && String(previous.groupId) === String(group._id)) return previous;
+    const evaluation = await Evaluation.findOneAndUpdate(key, {
+      $set: { cycle: locked.cycle, groupId: group._id, result, notes }
+    }, { session, upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true });
+    await recordAudit({ action: "evaluation.saved", actor: evaluator, target: String(evaluation._id),
+      cycle: locked.cycle, roundId: locked._id, applicationId, previous: previous?.result, current: result,
+      notesChanged: (previous?.notes || "") !== notes }, session);
+    return evaluation;
   });
 };
 module.exports = { buildPreview, loadPreview, finalizeRound, saveEvaluation };

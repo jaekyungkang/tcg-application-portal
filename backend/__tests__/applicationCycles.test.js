@@ -1,3 +1,4 @@
+jest.mock("../services/auditLog");
 const mockVerifyIdToken = jest.fn();
 const mockSave = jest.fn();
 jest.mock('../config/firebaseAdmin', () => ({ getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken }) }));
@@ -65,11 +66,13 @@ test.each(['/all?cycle[$ne]=x', '/all?cycle=a&cycle=b', '/all?cycle=BAD'])('reje
 });
 test('details and status/comment writes cannot reach an ID in a different cycle', async () => {
   Application.findOne.mockResolvedValue(null);
+  Application.findOneAndUpdate.mockResolvedValue(null);
   for (const [method, path, body] of [['GET', `/${id}`], ['PUT', `/${id}`, { status: 'Accepted' }], ['POST', `/${id}/comment`, { comment: 'test' }]]) {
     expect((await request(path + '?cycle=2026-fall', method, body)).status).toBe(404);
-    expect(Application.findOne).toHaveBeenLastCalledWith({ _id: id, cycle: '2026-fall' });
   }
-  expect(Application.findOneAndUpdate).not.toHaveBeenCalled();
+  expect(Application.findOne.mock.calls.every(([filter]) => filter._id === id && filter.cycle === '2026-fall')).toBe(true);
+  expect(Application.findOneAndUpdate.mock.calls[0][0]).toEqual({ _id: id, cycle: '2026-fall' });
+  expect(require('../services/auditLog').recordAudit).not.toHaveBeenCalled();
 });
 test('comment deletion filters both application and cycle', async () => {
   expect((await request(`/${id}/comments/64b000000000000000000002?cycle=2026-fall`, 'DELETE')).status).toBe(200);

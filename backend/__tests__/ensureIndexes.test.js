@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 const { ensureIndexes, assertMigrationsComplete } = require("../config/db");
 
 const models = ["Admin", "Application", "CaseGroupAssignment", "CaseGroupBackup",
-  "CaseGroupEditLog", "User", "RecruitmentRound", "Room", "Group", "Evaluation"];
+  "CaseGroupEditLog", "User", "RecruitmentRound", "Room", "Group", "Evaluation", "AuditLog"];
 models.forEach((name) => require(`../models/${name}`));
 
 beforeEach(() => {

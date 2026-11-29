@@ -1,3 +1,4 @@
+jest.mock("../services/auditLog");
 jest.mock("../services/caseGroupStore", () => ({ listAssignments: jest.fn(), replaceAssignments: jest.fn(), getExistingStatus: jest.fn(), editAssignment: jest.fn() }));
 const { listAssignments } = require("../services/caseGroupStore");
 const mockVerifyIdToken = jest.fn();
@@ -75,4 +76,15 @@ test("GET /summary as an active admin reaches the handler", async () => {
   const res = await fetch(base + "/summary", bearer);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual([{ _id: { candidateType: "Tech", timeSlot: "A" }, count: 1, groups: [1] }]);
+});
+
+test("group exports are released after the verified admin's audit entry is saved", async () => {
+  const { recordAudit } = require("../services/auditLog");
+  mockVerifyIdToken.mockResolvedValue({ email: "member@example.test", email_verified: true });
+  Admin.findOne.mockResolvedValue({ email: "member@example.test", role: "admin" });
+  listAssignments.mockResolvedValue([{ applicantName: "Synthetic", status: "Assigned" }]);
+  const res = await fetch(base + "/export?cycle=2027-winter", bearer);
+  expect(res.status).toBe(200);
+  expect(recordAudit).toHaveBeenCalledWith({ action: "groups.exported", actor: "member@example.test",
+    target: "2027-winter", cycle: "2027-winter", count: 1 });
 });
