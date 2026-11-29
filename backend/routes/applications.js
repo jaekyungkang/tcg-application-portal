@@ -15,6 +15,7 @@ const CASE_NIGHT_CONFIG = require("../config/caseNightConfig");
 const DEADLINE_CONFIG = require("../config/deadlineConfig");
 const { s3, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured } = require("../config/s3Config");
 const { normalizePhone } = require("../utils/phone");
+const { applicantSchedule } = require("../services/interviewSchedule");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
 
 const INVALID_PHONE_ERROR = "❌ Please enter a valid phone number (10-digit US number, or international starting with +).";
@@ -530,6 +531,16 @@ router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res)
   } catch (error) {
     console.error("❌ Error generating file URL:", error);
     res.status(500).json({ error: "❌ Failed to generate file URL." });
+  }
+});
+
+router.get("/email/:email/schedule", verifyFirebaseOwner, generalApiLimiter, async (req, res, next) => {
+  try {
+    addNoStore(res);
+    const schedules = await applicantSchedule(getActiveCycle(), req.verifiedEmail);
+    res.json({ schedules });
+  } catch (error) {
+    next(error);
   }
 });
 

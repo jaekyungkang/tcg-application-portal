@@ -9,6 +9,7 @@ import { replaceApplication } from "../utils/applications";
 import { getErrorMessage } from "../utils/caseGroups";
 import BuildCaseGroupsModal from "./ApplicationComponents/BuildCaseGroupsModal";
 import ModalErrorBoundary from "./ApplicationComponents/ModalErrorBoundary";
+import ScheduleBoard from "./ApplicationComponents/ScheduleBoard";
 import RoundFinalizationModal from "./ApplicationComponents/RoundFinalizationModal";
 import CaseGroupsModal from "./ApplicationComponents/CaseGroupsModal";
 
@@ -370,6 +371,8 @@ const AssociatePage = () => {
           {cycles.map((cycle) => <option key={cycle} value={cycle}>{cycle}</option>)}
         </select>
       </label>
+
+      {adminInfo?.role === "super_admin" && selectedCycle && <ScheduleBoard key={selectedCycle} cycle={selectedCycle} />}
 
       <div className="tab-container">
         <div className="tabs">

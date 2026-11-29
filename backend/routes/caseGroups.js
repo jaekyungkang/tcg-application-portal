@@ -10,6 +10,8 @@ const { listAssignments, replaceAssignments, getExistingStatus, editAssignment }
 const { findRound, httpError } = require("../services/recruitmentRounds");
 const { loadPreview, finalizeRound, saveEvaluation } = require("../services/roundFinalization");
 
+const { schedulingBoard, saveInterviewSlots, publishSchedule } = require("../services/interviewSchedule");
+
 router.use(requireAdminAuth, selectCycle);
 const handle = (fn) => async (req, res) => {
   try { await fn(req, res); } catch (error) {
@@ -21,11 +23,12 @@ const planFromRequest = async (req) => buildCaseGroupPlan(
   await Application.find({ cycle: req.cycle, status: ELIGIBLE_STATUS }).select("fullName email candidateType caseNightPreferences studentYear createdAt status").lean(),
   config, { groupByYear: req.body?.groupByYear !== false }
 );
-const requestedRound = async (req) => {
+const requestedKind = (req) => {
   const kind = req.query.kind || "case-night";
   if (!["case-night", "final-interview"].includes(kind)) throw httpError(400, "Unknown round kind.");
-  return findRound(req.cycle, kind);
+  return kind;
 };
+const requestedRound = (req) => findRound(req.cycle, requestedKind(req));
 const requireRound = async (req) => {
   const round = await requestedRound(req);
   if (!round) throw httpError(404, "This round has not been created yet.");
@@ -45,6 +48,16 @@ router.put("/round/evaluations", handle(async (req, res) => {
   if (!board && !req.admin.permissions?.canGrade) throw httpError(403, "Grading permission is required.");
   const evaluation = await saveEvaluation(await requireRound(req), req.body, req.verifiedEmail, { assignedRoomOnly: !board });
   res.json(evaluation);
+}));
+
+router.get("/round/schedule", requireSuperAdmin, handle(async (req, res) => {
+  res.json(await schedulingBoard(req.cycle, requestedKind(req)));
+}));
+router.put("/round/interview-slots", requireSuperAdmin, handle(async (req, res) => {
+  res.json(await saveInterviewSlots(req.cycle, req.body.entries, req.admin.email));
+}));
+router.post("/round/publish-schedule", requireSuperAdmin, handle(async (req, res) => {
+  res.json(await publishSchedule(req.cycle, requestedKind(req), req.admin.email));
 }));
 
 router.get("/assignments", handle(async (req, res) => res.json(await listAssignments(req.cycle))));

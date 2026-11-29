@@ -5,6 +5,8 @@ const RecruitmentRoundSchema = new mongoose.Schema({
   name: { type: String, required: true },
   status: { type: String, enum: ["draft", "published", "finalized"], default: "draft" },
   revision: { type: Number, default: 0 },
+  publishedAt: Date,
+  publishedBy: String,
   finalizedAt: Date,
   finalizedBy: String,
   legacyMigratedAt: Date

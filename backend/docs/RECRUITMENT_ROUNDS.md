@@ -33,7 +33,16 @@ The existing `/api/case-groups` prefix has these round endpoints. All require a 
 | `POST /round/finalize` | The same decisions plus the preview fingerprint |
 | `PUT /round/evaluations` | `{ applicationId, result, notes }`; evaluator comes from verified sign-in |
 
-Each endpoint accepts `?cycle=2026-fall&kind=case-night` or `kind=final-interview`. Case-group build/edit endpoints remain specific to Case Night. Final Interview group setup and caser assignment are separate assigned tasks; finalization works when those records exist.
+Each endpoint accepts `?cycle=2026-fall&kind=case-night` or `kind=final-interview`. Case-group build/edit endpoints remain specific to Case Night. The board can use **Schedule recruitment rounds** to enter final interview slots after Case Night is finalized. Only applicants with a recorded passing decision from that cycle are eligible. Saving a Pacific date and time creates an individual interview group. Rescheduling an ungraded interview clears its old room assignment. Interview groups use the same room assignment, grading and finalization services as Case Night.
+
+Assign rooms matching each group's time slot, then publish the schedule from the same panel. Each applicant sees their own published time, room and location under **View My Application**. Case Night also shows their group. A round finalized without ever being published stays hidden.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /round/schedule?cycle=…&kind=…` | Super-admin scheduling board and eligible final interview applicants |
+| `PUT /round/interview-slots?cycle=…` | Save `{ entries: [{ id, slot, previousSlot }] }`, where slot is a Pacific local date and time such as `2026-12-04T14:30` |
+| `POST /round/publish-schedule?cycle=…&kind=…` | Publish the round once rooms and groups are ready |
+| `GET /api/applications/email/:email/schedule` | Applicant-owned schedule, verified sign-in, active cycle only |
 
 ## Finalizing a round
 

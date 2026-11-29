@@ -34,6 +34,8 @@ const ApplicationSchema = new mongoose.Schema(
         type: String, 
         enum: ["Under Review", "Case Night - Yes", "Case Night - No", "Final Interview - Yes", "Final Interview - No", "Final Interview - Maybe", "Accepted", "Rejected"]
       },
+      roundId: { type: mongoose.Schema.Types.ObjectId, ref: "RecruitmentRound" },
+      decision: { type: String, enum: ["Pass", "Fail"] },
       changedBy: { type: String, required: true }, // Admin email
       changedAt: { type: Date, default: Date.now },
       notes: { type: String } // Optional notes for the status change
