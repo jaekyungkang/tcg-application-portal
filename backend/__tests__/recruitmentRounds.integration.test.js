@@ -4,6 +4,7 @@ const RecruitmentRound = require('../models/RecruitmentRound');
 const Room = require('../models/Room');
 const Group = require('../models/Group');
 const Evaluation = require('../models/Evaluation');
+const AuditLog = require('../models/AuditLog');
 const CaseGroupAssignment = require('../models/CaseGroupAssignment');
 const CaseGroupBackup = require('../models/CaseGroupBackup');
 const CaseGroupEditLog = require('../models/CaseGroupEditLog');
@@ -21,7 +22,7 @@ const models = [Application, RecruitmentRound, Room, Group, Evaluation, CaseGrou
     const url = new URL(uri);
     url.pathname = `/dev1_rounds_${process.pid}`;
     await mongoose.connect(url.toString(), { autoIndex: false });
-    for (const model of models) await model.createIndexes();
+    for (const model of [...models, AuditLog]) await model.createIndexes();
   }, 30000);
   afterAll(async () => { await mongoose.connection.dropDatabase(); await mongoose.disconnect(); });
   beforeEach(async () => { for (const model of models) await model.deleteMany({}); });
@@ -149,6 +150,24 @@ const models = [Application, RecruitmentRound, Room, Group, Evaluation, CaseGrou
     await expect(saveEvaluation(round, { applicationId: String(app._id), result: 'Fail' }, 'grader@example.test')).rejects.toMatchObject({ status: 409 });
     await expect(finalizeRound(round, decisions, preview.fingerprint, 'board@example.test')).rejects.toMatchObject({ status: 409 });
     expect((await Application.findById(app._id)).statusHistory).toHaveLength(1);
+  });
+
+  test('grade changes append once to the verified evaluator’s history and roll back on audit failure', async () => {
+    const { app, round } = await gradedRound();
+    const filter = { roundId: round._id, action: 'evaluation.saved', applicationId: app._id };
+    const actor = 'grader@example.test';
+    const input = { applicationId: String(app._id), result: 'Fail', notes: 'Correction' };
+    await saveEvaluation(round, input, actor);
+    await saveEvaluation(round, input, actor);
+    const history = await AuditLog.find(filter).sort({ _id: 1 }).lean();
+    expect(history).toHaveLength(2);
+    expect(history[0]).toMatchObject({ actor, current: 'Pass' });
+    expect(history[1]).toMatchObject({ actor, previous: 'Pass', current: 'Fail', notesChanged: true });
+    expect(history[1]).not.toHaveProperty('notes');
+    jest.spyOn(AuditLog, 'create').mockRejectedValueOnce(new Error('Audit unavailable'));
+    await expect(saveEvaluation(round, { ...input, result: 'Pass' }, actor)).rejects.toThrow('Audit unavailable');
+    expect((await Evaluation.findOne({ roundId: round._id })).result).toBe('Fail');
+    expect(await AuditLog.countDocuments(filter)).toBe(2);
   });
 
   test('changed grades make a preview stale and keep the round editable', async () => {

@@ -24,7 +24,7 @@ const assertMigrationsComplete = async (db) => {
 const ensureIndexes = async () => {
     // Register every model so none is missed, whatever order the app loads them in.
     ["Admin", "Application", "CaseGroupAssignment", "CaseGroupBackup", "CaseGroupEditLog", "User",
-     "RecruitmentRound", "Room", "Group", "Evaluation"]
+     "RecruitmentRound", "Room", "Group", "Evaluation", "AuditLog"]
         .forEach((file) => require(`../models/${file}`));
     const names = mongoose.modelNames();
     const results = await Promise.allSettled(

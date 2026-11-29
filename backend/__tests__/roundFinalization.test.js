@@ -1,3 +1,4 @@
+jest.mock("../services/auditLog");
 const mongoose = require("mongoose");
 const { buildPreview, finalizeRound, saveEvaluation } = require("../services/roundFinalization");
 const RecruitmentRound = require("../models/RecruitmentRound");

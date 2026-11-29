@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const multer = require("multer");
 const multerS3 = require("multer-s3");
 const router = express.Router();
+const { withAuditTransaction, recordAudit, fileReference } = require("../services/auditLog");
 const Application = require("../models/Application");
 const { getActiveCycle, selectCycle } = require("../config/cycleConfig");
 const path = require("path");
@@ -521,12 +522,11 @@ router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res)
   try {
     addNoStore(res);
     const s3Key = req.fileKey; // normalized and authorized by requireFileAccess
-    if (!isS3Configured()) {
-      return res.json({ url: `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}` });
-    }
-    const { getSignedUrl } = require("../config/s3Config");
-    const signedUrl = getSignedUrl(s3Key, 3600);
-    res.json({ url: signedUrl });
+    const url = isS3Configured()
+      ? require("../config/s3Config").getSignedUrl(s3Key, 3600)
+      : `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}`;
+    await recordAudit({ action: "file.link", actor: req.verifiedEmail, target: fileReference(s3Key) });
+    res.json({ url });
   } catch (error) {
     console.error("❌ Error generating file URL:", error);
     res.status(500).json({ error: "❌ Failed to generate file URL." });
@@ -620,6 +620,8 @@ router.get("/export-by-status", requireAdminAuth, selectCycle, generalApiLimiter
 
     const csvContent = csvRows.join('\n');
 
+    await recordAudit({ action: "applications.exported", actor: req.verifiedEmail, target: req.cycle,
+      cycle: req.cycle, count: applications.length });
     // Set response headers for file download
     res.setHeader('Content-Type', 'text/csv');
     const statusLabel = statusArray.length === 1 
@@ -743,11 +745,6 @@ router.put("/:id", requireStatusChangePermission, selectCycle, async (req, res) 
       return res.status(400).json({ error: "❌ Invalid status value" });
     }
 
-    const currentApplication = await Application.findOne({ _id: req.params.id, cycle: req.cycle });
-    if (!currentApplication) {
-      return res.status(404).json({ error: "❌ Application not found" });
-    }
-
     const statusHistoryEntry = {
       status,
       changedBy: req.admin.email,
@@ -755,14 +752,16 @@ router.put("/:id", requireStatusChangePermission, selectCycle, async (req, res) 
       notes: notes || ""
     };
 
-    const updatedApplication = await Application.findOneAndUpdate(
-      { _id: req.params.id, cycle: req.cycle },
-      { 
-        status,
-        $push: { statusHistory: statusHistoryEntry }
-      },
-      { new: true }
-    );
+    const updatedApplication = await withAuditTransaction(async (session) => {
+      const query = { _id: req.params.id, cycle: req.cycle };
+      const current = await Application.findOne(query, "status", { session });
+      if (!current) return null;
+      const updated = await Application.findOneAndUpdate(query, { status, $push: { statusHistory: statusHistoryEntry } }, { new: true, session });
+      await recordAudit({ action: "application.status", actor: req.verifiedEmail, target: req.params.id, applicationId: req.params.id,
+        cycle: req.cycle, previous: current.status, current: status }, session);
+      return updated;
+    });
+    if (!updatedApplication) return res.status(404).json({ error: "❌ Application not found" });
 
     res.json(updatedApplication);
   } catch (error) {
@@ -781,11 +780,6 @@ router.post("/:id/comment", requireCommentPermission, selectCycle, async (req, r
       return res.status(400).json({ error: "❌ Comment is required." });
     }
 
-    const application = await Application.findOne({ _id: req.params.id, cycle: req.cycle });
-    if (!application) {
-      return res.status(404).json({ error: "❌ Application not found" });
-    }
-
     const commentEntry = {
       _id: new mongoose.Types.ObjectId(),
       comment: comment.trim(),
@@ -794,11 +788,15 @@ router.post("/:id/comment", requireCommentPermission, selectCycle, async (req, r
       adminName: req.admin.name
     };
 
-    const updatedApplication = await Application.findOneAndUpdate(
-      { _id: req.params.id, cycle: req.cycle },
-      { $push: { comments: commentEntry } },
-      { new: true }
-    );
+    const updatedApplication = await withAuditTransaction(async (session) => {
+      const updated = await Application.findOneAndUpdate(
+        { _id: req.params.id, cycle: req.cycle }, { $push: { comments: commentEntry } }, { new: true, session }
+      );
+      if (updated) await recordAudit({ action: "comment.added", actor: req.verifiedEmail,
+        target: String(commentEntry._id), applicationId: req.params.id, cycle: req.cycle }, session);
+      return updated;
+    });
+    if (!updatedApplication) return res.status(404).json({ error: "❌ Application not found" });
 
     res.json({
       message: "✅ Comment added successfully",
@@ -813,15 +811,15 @@ router.post("/:id/comment", requireCommentPermission, selectCycle, async (req, r
 
 // Removes one comment with a single atomic $pull. Resolves to { application } on success,
 // or { missing: "application" | "comment" } saying which half of the lookup failed.
-async function deleteCommentById(applicationId, commentId, cycle) {
+async function deleteCommentById(applicationId, commentId, cycle, session) {
   const updated = await Application.findOneAndUpdate(
     { _id: applicationId, cycle, "comments._id": commentId },
     { $pull: { comments: { _id: commentId } } },
-    { new: true }
+    { new: true, session }
   );
   if (updated) return { application: updated };
 
-  const exists = await Application.findOne({ _id: applicationId, cycle });
+  const exists = await Application.findOne({ _id: applicationId, cycle }, "_id", { session });
   return { missing: exists ? "comment" : "application" };
 }
 
@@ -834,7 +832,12 @@ router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, select
       return res.status(400).json({ error: "❌ Invalid application or comment id." });
     }
 
-    const result = await deleteCommentById(id, commentId, req.cycle);
+    const result = await withAuditTransaction(async (session) => {
+      const outcome = await deleteCommentById(id, commentId, req.cycle, session);
+      if (outcome.application) await recordAudit({ action: "comment.removed", actor: req.verifiedEmail,
+        target: commentId, applicationId: id, cycle: req.cycle }, session);
+      return outcome;
+    });
     if (result.missing === "application") {
       return res.status(404).json({ error: "❌ Application not found" });
     }
