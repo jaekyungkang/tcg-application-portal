@@ -725,12 +725,12 @@ const ApplicationViewEdit = () => {
             <label htmlFor="edit-phone-number" style={{ fontSize: "16px", fontWeight: "bold", color: "#2d3748", display: "block", marginBottom: "8px" }}>
               Phone Number{application.phoneNumber ? " *" : ""}
             </label>
-            <input 
-              type="tel" 
+            <input
+              type="tel"
               name="phoneNumber"
               id="edit-phone-number"
-              value={formData.phoneNumber || ''} 
-              onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })} 
+              value={formData.phoneNumber || ''}
+              onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
               placeholder="(858) 555-0123"
               style={styles.input}
               required={Boolean(application.phoneNumber)}
