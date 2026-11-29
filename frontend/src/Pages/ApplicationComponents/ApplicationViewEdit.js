@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate, useSearchParams, useParams } from "react-router-dom";
 import { getAuth, onAuthStateChanged } from "firebase/auth";
 import axios from "axios";
+import RecruitmentSchedule from "./RecruitmentSchedule";
 import API_BASE_URL from "../../config/api";
 import { 
   Box
@@ -492,6 +493,8 @@ const ApplicationViewEdit = () => {
               Email: {application.email}
             </p>
           </div>
+
+          <RecruitmentSchedule user={currentUser} />
 
           {/* Application Details */}
           <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>

@@ -65,7 +65,7 @@ const finalizeRound = async (round, decisions, fingerprint, adminEmail) => {
     const now = new Date();
     const result = await Application.bulkWrite(preview.changes.map((change) => ({ updateOne: {
       filter: { _id: change.applicationId, cycle: locked.cycle, status: change.from },
-      update: { $set: { status: change.to }, $push: { statusHistory: { status: change.to, changedBy: adminEmail, changedAt: now, notes: `${locked.name} finalized: board decision ${change.result}.` } } }
+      update: { $set: { status: change.to }, $push: { statusHistory: { status: change.to, roundId: locked._id, decision: change.result, changedBy: adminEmail, changedAt: now, notes: `${locked.name} finalized: board decision ${change.result}.` } } }
     } })), { session });
     if (result.matchedCount !== preview.changes.length) throw httpError(409, "Applicant statuses changed. Preview again.");
     await Evaluation.updateMany({ roundId: locked._id, cycle: locked.cycle }, { $set: { locked: true } }, { session });
