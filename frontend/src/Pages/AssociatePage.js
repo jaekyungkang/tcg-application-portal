@@ -10,6 +10,7 @@ import { getErrorMessage } from "../utils/caseGroups";
 import BuildCaseGroupsModal from "./ApplicationComponents/BuildCaseGroupsModal";
 import ModalErrorBoundary from "./ApplicationComponents/ModalErrorBoundary";
 import RoundFinalizationModal from "./ApplicationComponents/RoundFinalizationModal";
+import RoomsLauncher from "./Rooms/RoomsLauncher";
 import CaseGroupsModal from "./ApplicationComponents/CaseGroupsModal";
 
 // Feature flag: if true, show an inline status <select> in the "View Applicant" modal
@@ -35,6 +36,7 @@ const AssociatePage = () => {
   const [selectedCycle, setSelectedCycle] = useState("");
   const [cycles, setCycles] = useState([]);
   const loadSequence = useRef(0);
+  const initialLink = useRef(new URLSearchParams(window.location.search));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedTab, setSelectedTab] = useState(0);
@@ -116,12 +118,19 @@ const AssociatePage = () => {
         const { data } = await axios.get(`${API_BASE_URL}/api/applications/cycles`, { headers });
         if (sequence !== loadSequence.current) return;
         setCycles(data.cycles);
-        cycle = data.activeCycle;
+        const linkedCycle = initialLink.current.get("cycle");
+        cycle = data.cycles.includes(linkedCycle) ? linkedCycle : data.activeCycle;
       }
       const response = await axios.get(`${API_BASE_URL}/api/applications/all`, { headers, params: { cycle } });
       if (sequence !== loadSequence.current) return;
       setSelectedCycle(cycle);
       setApplications(response.data || []);
+      const requestedId = initialLink.current.get("application");
+      if (requestedId) {
+        const linkedApplication = response.data.find(app => app._id === requestedId);
+        if (linkedApplication) setSelectedApplication(linkedApplication);
+        initialLink.current.delete("application");
+      }
     } catch (error) {
       if (sequence === loadSequence.current) setError("Failed to fetch applications.");
     } finally {
@@ -279,6 +288,7 @@ const AssociatePage = () => {
             Welcome, {adminInfo?.name || currentUser?.displayName} ({adminInfo?.role || "Admin"})
           </p>
           <div style={{ display: "flex", gap: "8px", marginTop: "5px" }}>
+            <RoomsLauncher key={selectedCycle} cycle={selectedCycle} canCreate={adminInfo?.role === "super_admin"} />
             <button
               onClick={handleExportCaseGroups}
               disabled={exporting}

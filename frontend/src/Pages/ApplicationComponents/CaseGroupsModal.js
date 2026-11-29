@@ -196,6 +196,7 @@ const CaseGroupsModal = ({ caseNightConfig, cycle, onClose }) => {
         ) : (
           <CaseGroupBoard
             board={board}
+            roundId={round?._id}
             track={track}
             slotLabels={slotLabels}
             editable={!locked && !saving}
