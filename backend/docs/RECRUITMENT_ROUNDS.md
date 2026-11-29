@@ -52,7 +52,17 @@ Case Night decisions move applicants from `Case Night - Yes` to `Final Interview
 
 Finalization rechecks the preview in a transaction, records each application's status history, locks the evaluations, finalizes the round and writes an edit-log entry. A stale preview or concurrent status change aborts the whole transaction. Repeat finalization is rejected.
 
-All group and evaluation writers must use `withRoundTransaction`. It updates the round's revision before writing, so grading, membership changes and finalization serialize on the same record. Grading code should call `saveEvaluation` from `services/roundFinalization.js`; direct collection writes bypass that protection. Dev 2's `canGrade` work can extend the existing permission check without changing this transaction boundary.
+All group and evaluation writers use `withRoundTransaction`. It updates the round revision before writing so grading, membership changes and finalization serialize on the same record. The evaluation endpoint ties the grader to their verified sign-in. A regular admin needs both `canGrade` and assignment to the applicant's room. A super-admin can grade across rooms. Corrections and final status changes commit with their [audit records](../../docs/grading-audit.md).
+
+## Walk through a recruitment cycle
+
+Use a synthetic application and a test database for a rehearsal.
+
+1. Open the associate dashboard, select the cycle, and build Case Night groups. Open **Rooms** to create rooms for each time slot. Capacity counts groups. Assign casers, then place groups manually or preview and confirm auto-placement.
+2. Open a group to check membership, notes, casers and grading progress. Grant **Allow grading** in admin management for each regular admin who will grade their assigned room.
+3. Under **Schedule recruitment rounds**, publish Case Night. Sign in as the synthetic applicant and open their application to check the time, room and group.
+4. After evaluations are recorded, use **Finalize round** to preview and confirm the board's decisions. Select **Final interviews** in scheduling. Save a Pacific interview time for each Case Night passer, assign each one-person group a room, then publish.
+5. Reopen the applicant's schedule to check their interview date, time and location. Preview and finalize the interview decisions after grading.
 
 ## Verification
 
