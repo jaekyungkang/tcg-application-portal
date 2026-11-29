@@ -54,10 +54,10 @@ router.get("/round/schedule", requireSuperAdmin, handle(async (req, res) => {
   res.json(await schedulingBoard(req.cycle, requestedKind(req)));
 }));
 router.put("/round/interview-slots", requireSuperAdmin, handle(async (req, res) => {
-  res.json(await saveInterviewSlots(req.cycle, req.body.entries, req.admin.email));
+  res.json(await saveInterviewSlots(req.cycle, req.body.entries, req.verifiedEmail));
 }));
 router.post("/round/publish-schedule", requireSuperAdmin, handle(async (req, res) => {
-  res.json(await publishSchedule(req.cycle, requestedKind(req), req.admin.email));
+  res.json(await publishSchedule(req.cycle, requestedKind(req), req.verifiedEmail));
 }));
 
 router.get("/assignments", handle(async (req, res) => res.json(await listAssignments(req.cycle))));
