@@ -24,6 +24,7 @@ app.use(cors({
   ],
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  exposedHeaders: ['WWW-Authenticate'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-email'],
   optionsSuccessStatus: 200 // Some legacy browsers (IE11, various SmartTVs) choke on 204
 }));

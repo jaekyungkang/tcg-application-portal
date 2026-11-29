@@ -32,7 +32,7 @@ const grantsElevatedAccess = (role, permissions) =>
 // Check if the signed-in user is an admin
 router.post("/check", async (req, res) => {
   try {
-    const email = await getVerifiedEmail(req);
+    const email = await getVerifiedEmail(req, res);
     if (!email) {
       return res.status(401).json({ isAdmin: false, error: "Invalid or missing authentication" });
     }
