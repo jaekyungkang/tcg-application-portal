@@ -8,7 +8,7 @@ const Application = require("../models/Application");
 const { getActiveCycle, selectCycle } = require("../config/cycleConfig");
 const path = require("path");
 const { applicationSubmissionLimiter, generalApiLimiter } = require("../middleware/rateLimiter");
-const { requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, getVerifiedEmail } = require("../middleware/adminPermissions");
+const { checkAdminPermission, requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, getVerifiedEmail } = require("../middleware/adminPermissions");
 const { verifyFirebaseOwner } = require("../middleware/firebaseAuth");
 const { requireFileAccess } = require("../middleware/fileAccess");
 const CASE_NIGHT_CONFIG = require("../config/caseNightConfig");
@@ -17,7 +17,9 @@ const { s3, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured } = requir
 const { normalizePhone } = require("../utils/phone");
 const { applicantSchedule } = require("../services/interviewSchedule");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
+const { LOCKED_STATUSES, isApplicationLocked } = require("../utils/applicationStatus");
 
+const LOCKED_APPLICATION_ERROR = "❌ Your application can't be edited after a decision has been made.";
 const INVALID_PHONE_ERROR = "❌ Please enter a valid phone number (10-digit US number, or international starting with +).";
 const DUPLICATE_APPLICATION_ERROR = "❌ You've already submitted an application. Use View My Application to edit it.";
 
@@ -282,6 +284,27 @@ const requireSignedInApplicant = async (req, res, next) => {
   }
   req.applicantEmail = email.toLowerCase();
   next();
+};
+
+// Rejects edits to an application the board has decided on, before any new files reach S3.
+// Also sends the 404 for a missing application, so the route doesn't look it up again.
+const rejectLockedApplication = async (req, res, next) => {
+  try {
+    addNoStore(res);
+    const applicationKey = { cycle: getActiveCycle(), email: req.params.email.toLowerCase() };
+    const application = await Application.findOne(applicationKey);
+    if (!application) {
+      return res.status(404).json({ error: "❌ No application found for this email." });
+    }
+    if (isApplicationLocked(application.status)) {
+      return res.status(403).json({ error: LOCKED_APPLICATION_ERROR });
+    }
+    res.locals.applicationKey = applicationKey;
+    next();
+  } catch (error) {
+    console.error("❌ Error checking application lock:", error);
+    res.status(500).json({ error: "❌ Failed to update application." });
+  }
 };
 
 /* ===================================================
@@ -682,18 +705,13 @@ router.get("/:id", requireAdminAuth, selectCycle, generalApiLimiter, async (req,
 });
 
 // Update by email
-router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireApplicationWindow, upload.fields([
+router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireApplicationWindow, rejectLockedApplication, upload.fields([
   { name: "resume", maxCount: 1 },
   { name: "transcript", maxCount: 1 },
   { name: "image", maxCount: 1 },
 ]), async (req, res) => {
   try {
     addNoStore(res);
-    const { email } = req.params;
-    const existingApplication = await Application.findOne({ cycle: getActiveCycle(), email: email.toLowerCase() });
-    if (!existingApplication) {
-      return res.status(404).json({ error: "❌ No application found for this email." });
-    }
 
     // Phone is optional on edit (only validated when sent)
     let phoneNumber;
@@ -727,11 +745,15 @@ router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireAppli
       updateData.image = isS3Configured() ? req.files["image"][0].location : `/uploads/${req.files["image"][0].filename}`;
     }
 
+    // Only matches while still unlocked, so a decision made during the upload isn't overwritten
     const updatedApplication = await Application.findOneAndUpdate(
-      { cycle: getActiveCycle(), email: email.toLowerCase() },
+      { ...res.locals.applicationKey, status: { $nin: LOCKED_STATUSES } },
       updateData,
       { new: true, runValidators: true }
     );
+    if (!updatedApplication) {
+      return res.status(403).json({ error: LOCKED_APPLICATION_ERROR });
+    }
 
     res.json({
       message: "✅ Application updated successfully!",
@@ -779,6 +801,31 @@ router.put("/:id", requireStatusChangePermission, selectCycle, async (req, res) 
     console.error("❌ Error updating status:", error);
     res.status(500).json({ error: "❌ Failed to update application status." });
    }
+});
+
+// Admin correction of an applicant's phone number
+router.patch("/:id/phone", checkAdminPermission("canEditApplications"), selectCycle, async (req, res) => {
+  try {
+    addNoStore(res);
+    const phoneNumber = normalizePhone(req.body.phoneNumber);
+    if (!phoneNumber) {
+      return res.status(400).json({ error: INVALID_PHONE_ERROR });
+    }
+
+    const updatedApplication = await Application.findOneAndUpdate(
+      { _id: req.params.id, cycle: req.cycle },
+      { phoneNumber },
+      { new: true }
+    );
+    if (!updatedApplication) {
+      return res.status(404).json({ error: "❌ Application not found" });
+    }
+
+    res.json({ phoneNumber: updatedApplication.phoneNumber });
+  } catch (error) {
+    console.error("❌ Error updating phone number:", error);
+    res.status(500).json({ error: "❌ Failed to update phone number." });
+  }
 });
 
 // Comments
