@@ -4,7 +4,8 @@ const mongoose = require("mongoose");
 const CaseGroupEditLogSchema = new mongoose.Schema({
   cycle: { type: String, default: "2026-fall", index: true },
   roundId: { type: mongoose.Schema.Types.ObjectId, ref: "RecruitmentRound" },
-  action: { type: String, enum: ["build", "add", "move", "remove", "migrate", "finalize"], required: true },
+  action: { type: String, enum: ["build", "add", "move", "remove", "migrate", "finalize",
+    "room-create", "room-edit", "room-delete", "room-casers", "group-room", "auto-place", "group-notes"], required: true },
   applicationId: { type: mongoose.Schema.Types.ObjectId, ref: "Application" },
   applicantName: { type: String },
   from: { type: String }, // groupId before the change

@@ -46,6 +46,7 @@ app.use((req, res, next) => {
 app.use("/api/auth", require("./routes/auth"));
 app.use("/api/applications", require("./routes/applications"));
 app.use("/api/admin", require("./routes/admin"));
+app.use("/api/rounds", require("./routes/roundRooms"));
 app.use("/api/case-groups", require("./routes/caseGroups"));
 
 // File serving - only serve local files if S3 is not configured
