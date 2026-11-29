@@ -274,7 +274,7 @@ const requireApplicationWindow = (req, res, next) => {
 
 // Submissions must come from a signed-in Google account; its verified email is the application's email
 const requireSignedInApplicant = async (req, res, next) => {
-  const email = await getVerifiedEmail(req);
+  const email = await getVerifiedEmail(req, res);
   if (!email) {
     return res.status(401).json({ error: "❌ Please sign in with Google before submitting your application." });
   }

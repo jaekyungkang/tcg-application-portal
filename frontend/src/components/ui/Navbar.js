@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from "react";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { Flex, Box, Link, Button, Image } from "@chakra-ui/react";
-import { auth, provider, getSignInErrorMessage } from "../../Pages/Home/firebaseConfig";
-import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
+import { auth, getSignInErrorMessage } from "../../Pages/Home/firebaseConfig";
+import { signOut, onAuthStateChanged } from "firebase/auth";
 import axios from "axios";
+import { startGoogleSignIn } from "../../Pages/Home/googleSignIn";
 import API_BASE_URL from "../../config/api";
 import TCGLogo from "../../assets/Images/TCGLogo.png";
 
@@ -61,12 +62,8 @@ const Navbar = () => {
       
       setIsSigningIn(true);
       try {
-        const result = await signInWithPopup(auth, provider);
-        
-        setRole(await registerAndFetchRole(result.user));
-
-        // After successful login, navigate to their application
-        navigate(`/application/view?email=${encodeURIComponent(result.user.email)}`);
+        const path = await startGoogleSignIn("view");
+        if (path) navigate(path);
       } catch (error) {
         console.error("Error signing in:", error.message);
         // Handle cancelled popup more gracefully
@@ -84,13 +81,8 @@ const Navbar = () => {
     
     setIsSigningIn(true);
     try {
-      const result = await signInWithPopup(auth, provider);
-      setUser(result.user);
-
-      setRole(await registerAndFetchRole(result.user));
-
-      // Redirect user after login
-      navigate("/");
+      const path = await startGoogleSignIn("home");
+      if (path) navigate(path);
     } catch (error) {
       console.error("Error signing in:", error.message);
       // Handle cancelled popup more gracefully
