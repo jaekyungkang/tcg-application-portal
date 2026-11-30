@@ -1,3 +1,4 @@
+const { auditMutation } = require("../services/auditLog");
 const express = require("express");
 const router = express.Router();
 const Admin = require("../models/Admin");
@@ -93,22 +94,23 @@ router.post("/", requireAdminAuth, requireManageAdmins, async (req, res) => {
       return res.status(400).json({ error: "Admin with this email already exists" });
     }
 
-    const newAdmin = new Admin({
-      email,
-      name,
-      role,
-      permissions: pickPermissions(permissions),
-      createdBy: req.admin.email
+    const newAdmin = await auditMutation(req, "admin.created", async (session) => {
+      const result = new Admin({
+        email,
+        name,
+        role,
+        permissions: pickPermissions(permissions),
+        createdBy: req.admin.email
+      });
+      await result.save({ session });
+
+      await User.findOneAndUpdate(
+        { email },
+        { email, name, role: "associate" },
+        { upsert: true, new: true, session }
+      );
+      return { result, resourceIds: [result._id] };
     });
-
-    await newAdmin.save();
-
-    // Also create/update user record
-    await User.findOneAndUpdate(
-      { email },
-      { email, name, role: "associate" },
-      { upsert: true, new: true }
-    );
 
     res.status(201).json({
       message: "Admin created successfully",
@@ -157,7 +159,18 @@ router.put("/:email", requireAdminAuth, requireManageAdmins, async (req, res) =>
       update[`permissions.${key}`] = value;
     }
 
-    const admin = await Admin.findOneAndUpdate({ email }, { $set: update }, { new: true, runValidators: true });
+    const admin = await auditMutation(req, "admin.updated", async (session) => {
+      const result = await Admin.findOneAndUpdate(
+        { _id: target._id, email, role: target.role },
+        { $set: update },
+        { new: true, runValidators: true, session }
+      );
+      return { result, resourceIds: result ? [result._id] : null };
+    });
+
+    if (!admin) {
+      return res.status(409).json({ error: "Admin changed during update" });
+    }
 
     res.json({
       message: "Admin updated successfully",
@@ -192,11 +205,14 @@ router.delete("/:email", requireAdminAuth, requireManageAdmins, async (req, res)
       return res.status(403).json({ error: "Only super admins can modify super admins" });
     }
 
-    const admin = await Admin.findOneAndUpdate(
-      { email },
-      { isActive: false },
-      { new: true }
-    );
+    const admin = await auditMutation(req, "admin.deactivated", async (session) => {
+      const result = await Admin.findOneAndUpdate(
+        { _id: target._id, email, role: target.role },
+        { isActive: false },
+        { new: true, session }
+      );
+      return { result, resourceIds: result ? [result._id] : null };
+    });
 
     if (!admin) {
       return res.status(404).json({ error: "Admin not found" });

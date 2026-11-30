@@ -8,6 +8,8 @@ jest.mock("../models/CaseGroupAssignment", () => ({
 }));
 jest.mock("../models/Application", () => ({ find: jest.fn() }));
 
+const AuditLog = require("../models/AuditLog");
+const auditSave = jest.spyOn(AuditLog.prototype, "save").mockResolvedValue();
 const express = require("express");
 const Admin = require("../models/Admin");
 const CaseGroupAssignment = require("../models/CaseGroupAssignment");
@@ -58,7 +60,7 @@ test.each(paths)("GET %s with an invalid bearer token is 401", async (path) => {
 });
 
 test.each(paths)("GET %s as a signed-in non-admin is 403", async (path) => {
-  mockVerifyIdToken.mockResolvedValue({ email: "applicant@ucsd.edu", email_verified: true });
+  mockVerifyIdToken.mockResolvedValue({ email: "applicant@ucsd.edu", email_verified: true, uid: "verified-actor" });
   Admin.findOne.mockResolvedValue(null);
   const res = await fetch(base + path, bearer);
   expect(res.status).toBe(403);
@@ -66,10 +68,22 @@ test.each(paths)("GET %s as a signed-in non-admin is 403", async (path) => {
 });
 
 test("GET /summary as an active admin reaches the handler", async () => {
-  mockVerifyIdToken.mockResolvedValue({ email: "member@ucsd.edu", email_verified: true });
+  mockVerifyIdToken.mockResolvedValue({ email: "member@ucsd.edu", email_verified: true, uid: "verified-actor" });
   Admin.findOne.mockResolvedValue({ email: "member@ucsd.edu", role: "admin" });
   CaseGroupAssignment.aggregate.mockResolvedValue([{ _id: { candidateType: "Tech" }, count: 3 }]);
   const res = await fetch(base + "/summary", bearer);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual([{ _id: { candidateType: "Tech" }, count: 3 }]);
+});
+
+test("case-group CSV export logs assignment IDs", async () => {
+  mockVerifyIdToken.mockResolvedValue({ email: "member@ucsd.edu", email_verified: true, uid: "verified-actor" });
+  Admin.findOne.mockResolvedValue({ role: "admin" });
+  CaseGroupAssignment.find.mockReturnValue({
+    populate: () => ({ sort: async () => [{ _id: "assignment-id" }] })
+  });
+  expect((await fetch(base + "/export", bearer)).status).toBe(200);
+  expect(auditSave.mock.instances[0]).toMatchObject({
+    actorId: "verified-actor", action: "caseGroups.exported", resourceIds: ["assignment-id"]
+  });
 });

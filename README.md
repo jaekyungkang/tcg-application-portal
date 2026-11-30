@@ -330,3 +330,15 @@ To update the deadline for a new application cycle:
 3. Commit your changes
 4. Push to the branch
 5. Create a Pull Request
+
+
+### Audit log
+
+The backend appends audit records for application status and comment changes, admin
+management changes, CSV exports, and file-link issuance. Actor IDs come from
+verified Firebase sign-ins. File links are identified by a hash of the storage
+key. Export records contain resource IDs.
+
+Configure MongoDB as a replica set or sharded cluster in environments where these
+mutation routes are used. The data change and audit insert share a transaction.
+Exports and file-link requests return an error if their audit insert fails.

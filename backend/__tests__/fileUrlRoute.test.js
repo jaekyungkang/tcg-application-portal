@@ -16,6 +16,8 @@ jest.mock("../config/s3Config", () => ({
   isS3Configured: jest.fn(() => false)
 }));
 
+const AuditLog = require("../models/AuditLog");
+const auditSave = jest.spyOn(AuditLog.prototype, "save").mockResolvedValue();
 const express = require("express");
 const Admin = require("../models/Admin");
 const Application = require("../models/Application");
@@ -65,7 +67,7 @@ test("invalid token is 401 and nothing is signed", async () => {
 });
 
 test("non-owner gets 403 and nothing is signed", async () => {
-  mockVerifyIdToken.mockResolvedValue({ email: "jane@ucsd.edu", email_verified: true });
+  mockVerifyIdToken.mockResolvedValue({ email: "jane@ucsd.edu", email_verified: true, uid: "verified-actor" });
   Application.find.mockReturnValue({ lean: jest.fn().mockResolvedValue([{ resume: MY_RESUME }]) });
   const res = await get(OTHER_RESUME, bearer);
   expect(res.status).toBe(403);
@@ -73,16 +75,20 @@ test("non-owner gets 403 and nothing is signed", async () => {
 });
 
 test("owner gets a signed URL for exactly their key", async () => {
-  mockVerifyIdToken.mockResolvedValue({ email: "jane@ucsd.edu", email_verified: true });
+  mockVerifyIdToken.mockResolvedValue({ email: "jane@ucsd.edu", email_verified: true, uid: "verified-actor" });
   Application.find.mockReturnValue({ lean: jest.fn().mockResolvedValue([{ resume: MY_RESUME }]) });
   const res = await get(MY_RESUME, bearer);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ url: "https://signed.example/url" });
+  expect(auditSave.mock.instances[0]).toMatchObject({
+    actorId: "verified-actor", action: "file.link.issued",
+    resourceIds: [expect.stringMatching(/^[a-f0-9]{64}$/)]
+  });
   expect(s3Config.getSignedUrl).toHaveBeenCalledWith("resumes/1700000000000-Jane_Resume.pdf", 3600);
 });
 
 test("active admin gets a signed URL for any applicant's key", async () => {
-  mockVerifyIdToken.mockResolvedValue({ email: "admin@ucsd.edu", email_verified: true });
+  mockVerifyIdToken.mockResolvedValue({ email: "admin@ucsd.edu", email_verified: true, uid: "verified-actor" });
   Admin.findOne.mockResolvedValue({ email: "admin@ucsd.edu", role: "admin" });
   const res = await get(OTHER_RESUME, bearer);
   expect(res.status).toBe(200);
@@ -91,7 +97,7 @@ test("active admin gets a signed URL for any applicant's key", async () => {
 
 test("local-storage mode returns a backend URL for the owner", async () => {
   s3Config.isS3Configured.mockReturnValue(false);
-  mockVerifyIdToken.mockResolvedValue({ email: "jane@ucsd.edu", email_verified: true });
+  mockVerifyIdToken.mockResolvedValue({ email: "jane@ucsd.edu", email_verified: true, uid: "verified-actor" });
   Application.find.mockReturnValue({ lean: jest.fn().mockResolvedValue([{ resume: "/uploads/123-a.pdf" }]) });
   const res = await get("/uploads/123-a.pdf", bearer);
   expect(res.status).toBe(200);

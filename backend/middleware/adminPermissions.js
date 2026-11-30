@@ -1,8 +1,8 @@
 const Admin = require('../models/Admin');
 const { getFirebaseAuth } = require('../config/firebaseAdmin');
 
-// Returns the verified email from the request's Firebase ID token, or null if there is none
-const getVerifiedEmail = async (req) => {
+// Returns the decoded Firebase ID token only for a verified email
+const getVerifiedIdentity = async (req) => {
   const header = req.headers['authorization'] || '';
   if (!header.startsWith('Bearer ')) {
     return null;
@@ -15,17 +15,21 @@ const getVerifiedEmail = async (req) => {
     return null;
   }
 
-  return decoded.email && decoded.email_verified ? decoded.email : null;
+  return decoded.email && decoded.email_verified ? decoded : null;
 };
+
+const getVerifiedEmail = async (req) => (await getVerifiedIdentity(req))?.email ?? null;
 
 // Middleware to verify the caller is an active admin (Firebase ID token)
 const requireAdminAuth = async (req, res, next) => {
   try {
-    const email = await getVerifiedEmail(req);
-    if (!email) {
+    const identity = await getVerifiedIdentity(req);
+    if (!identity) {
       return res.status(401).json({ error: "❌ Invalid or missing authentication" });
     }
 
+    const { email, uid } = identity;
+    req.verifiedUid = uid;
     req.verifiedEmail = email; // used by the per-user rate limiter
     const admin = await Admin.findOne({ email, isActive: true });
     if (!admin) {
@@ -74,6 +78,7 @@ const requireSuperAdmin = (req, res, next) => {
 module.exports = {
   checkAdminPermission,
   getVerifiedEmail,
+  getVerifiedIdentity,
   requireAdminAuth,
   requireStatusChangePermission,
   requireCommentPermission,

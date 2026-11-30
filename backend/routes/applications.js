@@ -1,3 +1,5 @@
+const { createHash } = require("node:crypto");
+const { appendAudit, auditMutation } = require("../services/auditLog");
 const express = require("express");
 const mongoose = require("mongoose");
 const multer = require("multer");
@@ -508,12 +510,13 @@ router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res)
   try {
     addNoStore(res);
     const s3Key = req.fileKey; // normalized and authorized by requireFileAccess
-    if (!isS3Configured()) {
-      return res.json({ url: `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}` });
-    }
     const { getSignedUrl } = require("../config/s3Config");
-    const signedUrl = getSignedUrl(s3Key, 3600);
-    res.json({ url: signedUrl });
+    const url = isS3Configured()
+      ? getSignedUrl(s3Key, 3600)
+      : `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}`;
+    const fileId = createHash("sha256").update(s3Key).digest("hex");
+    await appendAudit(req, "file.link.issued", [fileId]);
+    res.json({ url });
   } catch (error) {
     console.error("❌ Error generating file URL:", error);
     res.status(500).json({ error: "❌ Failed to generate file URL." });
@@ -603,6 +606,8 @@ router.get("/export-by-status", requireAdminAuth, generalApiLimiter, async (req,
 
 
     const csvContent = csvRows.join('\n');
+
+    await appendAudit(req, "applications.exported", applications.map((app) => app._id));
 
     // Set response headers for file download
     res.setHeader('Content-Type', 'text/csv');
@@ -727,11 +732,6 @@ router.put("/:id", requireStatusChangePermission, async (req, res) => {
       return res.status(400).json({ error: "❌ Invalid status value" });
     }
 
-    const currentApplication = await Application.findById(req.params.id);
-    if (!currentApplication) {
-      return res.status(404).json({ error: "❌ Application not found" });
-    }
-
     const statusHistoryEntry = {
       status,
       changedBy: req.admin.email,
@@ -739,14 +739,20 @@ router.put("/:id", requireStatusChangePermission, async (req, res) => {
       notes: notes || ""
     };
 
-    const updatedApplication = await Application.findByIdAndUpdate(
-      req.params.id,
-      { 
-        status,
-        $push: { statusHistory: statusHistoryEntry }
-      },
-      { new: true }
-    );
+    const updatedApplication = await auditMutation(req, "application.status.changed", async (session) => {
+      const result = await Application.findByIdAndUpdate(
+        req.params.id,
+        {
+          status,
+          $push: { statusHistory: statusHistoryEntry }
+        },
+        { new: true, session }
+      );
+      return { result, resourceIds: result ? [req.params.id] : null };
+    });
+    if (!updatedApplication) {
+      return res.status(404).json({ error: "❌ Application not found" });
+    }
 
     res.json(updatedApplication);
   } catch (error) {
@@ -765,11 +771,6 @@ router.post("/:id/comment", requireCommentPermission, async (req, res) => {
       return res.status(400).json({ error: "❌ Comment is required." });
     }
 
-    const application = await Application.findById(req.params.id);
-    if (!application) {
-      return res.status(404).json({ error: "❌ Application not found" });
-    }
-
     const commentEntry = {
       _id: new mongoose.Types.ObjectId(),
       comment: comment.trim(),
@@ -778,11 +779,17 @@ router.post("/:id/comment", requireCommentPermission, async (req, res) => {
       adminName: req.admin.name
     };
 
-    const updatedApplication = await Application.findByIdAndUpdate(
-      req.params.id,
-      { $push: { comments: commentEntry } },
-      { new: true }
-    );
+    const updatedApplication = await auditMutation(req, "application.comment.added", async (session) => {
+      const result = await Application.findByIdAndUpdate(
+        req.params.id,
+        { $push: { comments: commentEntry } },
+        { new: true, session }
+      );
+      return { result, resourceIds: result ? [req.params.id, commentEntry._id] : null };
+    });
+    if (!updatedApplication) {
+      return res.status(404).json({ error: "❌ Application not found" });
+    }
 
     res.json({
       message: "✅ Comment added successfully",
@@ -797,15 +804,15 @@ router.post("/:id/comment", requireCommentPermission, async (req, res) => {
 
 // Removes one comment with a single atomic $pull. Resolves to { application } on success,
 // or { missing: "application" | "comment" } saying which half of the lookup failed.
-async function deleteCommentById(applicationId, commentId) {
+async function deleteCommentById(applicationId, commentId, session) {
   const updated = await Application.findOneAndUpdate(
     { _id: applicationId, "comments._id": commentId },
     { $pull: { comments: { _id: commentId } } },
-    { new: true }
+    { new: true, session }
   );
   if (updated) return { application: updated };
 
-  const exists = await Application.findById(applicationId);
+  const exists = await Application.findById(applicationId, null, { session });
   return { missing: exists ? "comment" : "application" };
 }
 
@@ -818,7 +825,10 @@ router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, async 
       return res.status(400).json({ error: "❌ Invalid application or comment id." });
     }
 
-    const result = await deleteCommentById(id, commentId);
+    const result = await auditMutation(req, "application.comment.deleted", async (session) => {
+      const result = await deleteCommentById(id, commentId, session);
+      return { result, resourceIds: result.application ? [id, commentId] : null };
+    });
     if (result.missing === "application") {
       return res.status(404).json({ error: "❌ Application not found" });
     }

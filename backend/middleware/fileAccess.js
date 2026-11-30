@@ -1,6 +1,6 @@
 const Admin = require("../models/Admin");
 const Application = require("../models/Application");
-const { getVerifiedEmail } = require("./adminPermissions");
+const { getVerifiedIdentity } = require("./adminPermissions");
 
 const FILE_FIELDS = ["resume", "transcript", "image"];
 
@@ -16,10 +16,12 @@ const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Allows active admins, or the applicant whose own application references the requested file
 const requireFileAccess = async (req, res, next) => {
   try {
-    const email = await getVerifiedEmail(req);
-    if (!email) {
+    const identity = await getVerifiedIdentity(req);
+    if (!identity) {
       return res.status(401).json({ error: "❌ Invalid or missing authentication" });
     }
+    const { email, uid } = identity;
+    req.verifiedUid = uid;
     req.verifiedEmail = email; // used by the per-user rate limiter
 
     const key = toFileKey(req.params[0]);

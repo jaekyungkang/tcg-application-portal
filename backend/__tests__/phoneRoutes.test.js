@@ -144,10 +144,11 @@ describe("PUT /api/applications/email/:email phone number", () => {
 
 describe("GET /api/applications/export-by-status", () => {
   test("includes a Phone column", async () => {
-    mockVerifyIdToken.mockResolvedValue({ email: "member@ucsd.edu", email_verified: true });
+    jest.spyOn(require("../models/AuditLog").prototype, "save").mockResolvedValueOnce();
+    mockVerifyIdToken.mockResolvedValue({ email: "member@ucsd.edu", email_verified: true, uid: "verified-actor" });
     Admin.findOne.mockResolvedValue({ email: "member@ucsd.edu", role: "admin", permissions: {} });
     Application.find.mockReturnValue({
-      sort: () => ({ lean: async () => [{ ...submission, phoneNumber: "+18585550123", status: "Under Review", createdAt: new Date(), updatedAt: new Date() }] })
+      sort: () => ({ lean: async () => [{ ...submission, _id: "application-id", phoneNumber: "+18585550123", status: "Under Review", createdAt: new Date(), updatedAt: new Date() }] })
     });
 
     const res = await fetch(`${base}/export-by-status?statuses=Under%20Review`, { headers: { Authorization: "Bearer t" } });

@@ -3,12 +3,20 @@ jest.mock("../config/firebaseAdmin", () => ({
   getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken })
 }));
 jest.mock("../models/Admin", () => ({ findOne: jest.fn() }));
-jest.mock("../models/Application", () => ({ findById: jest.fn(), findByIdAndUpdate: jest.fn(), findOneAndUpdate: jest.fn() }));
+jest.mock("../models/Application", () => ({ find: jest.fn(), findById: jest.fn(), findByIdAndUpdate: jest.fn(), findOneAndUpdate: jest.fn() }));
 jest.mock("../config/s3Config", () => ({
   s3: {}, S3_CONFIG: { uploadSettings: { maxFileSize: 1024, allowedMimeTypes: [] } }, getFileTypeAndPath: jest.fn(), getFileUrl: jest.fn(),
   getSignedUrl: jest.fn(), isS3Configured: () => false
 }));
 
+const mongoose = require("mongoose");
+const session = {};
+jest.spyOn(mongoose.connection, "transaction").mockImplementation(async (callback) => {
+  await callback(session);
+  return { ok: 1 };
+});
+const AuditLog = require("../models/AuditLog");
+const auditSave = jest.spyOn(AuditLog.prototype, "save").mockResolvedValue();
 const express = require("express");
 const Admin = require("../models/Admin");
 const Application = require("../models/Application");
@@ -46,7 +54,7 @@ const send = (method, path, body, headers = {}) =>
   });
 
 const signedInAs = (admin) => {
-  mockVerifyIdToken.mockResolvedValue({ email: admin.email, email_verified: true });
+  mockVerifyIdToken.mockResolvedValue({ email: admin.email, email_verified: true, uid: "verified-actor" });
   Admin.findOne.mockResolvedValue(admin);
 };
 
@@ -62,6 +70,7 @@ beforeEach(() => {
 });
 
 const expectNoApplicationAccess = () => {
+  expect(auditSave).not.toHaveBeenCalled();
   expect(Application.findById).not.toHaveBeenCalled();
   expect(Application.findByIdAndUpdate).not.toHaveBeenCalled();
   expect(Application.findOneAndUpdate).not.toHaveBeenCalled();
@@ -98,6 +107,7 @@ test("PUT /:id records the verified admin as changedBy, not the body's claim", a
     { Authorization: "Bearer t" }
   );
   expect(res.status).toBe(200);
+  expect(auditSave.mock.instances[0]).toMatchObject({ actorId: "verified-actor", action: "application.status.changed" });
   const update = Application.findByIdAndUpdate.mock.calls[0][1];
   expect(update.status).toBe("Accepted");
   expect(update.$push.statusHistory).toEqual(
@@ -113,6 +123,7 @@ test("POST /:id/comment records the verified admin, not the body's claim", async
     { Authorization: "Bearer t" }
   );
   expect(res.status).toBe(200);
+  expect(auditSave.mock.instances[0]).toMatchObject({ actorId: "verified-actor", action: "application.comment.added" });
   const body = await res.json();
   expect(body.comment).toEqual(
     expect.objectContaining({ comment: "strong case", commentedBy: "member@ucsd.edu", adminName: "Real Member" })
@@ -218,6 +229,7 @@ describe("DELETE /:id/comments/:commentId", () => {
     expect(String(filter["comments._id"])).toBe(COMMENT_ID);
     expect(Object.keys(update)).toEqual(["$pull"]);
     expect(String(update.$pull.comments._id)).toBe(COMMENT_ID);
+    expect(auditSave.mock.instances[0]).toMatchObject({ action: "application.comment.deleted", resourceIds: [APP_ID, COMMENT_ID] });
   });
 
   test("logs who deleted which comment", async () => {
@@ -233,4 +245,22 @@ describe("DELETE /:id/comments/:commentId", () => {
       log.mockRestore();
     }
   });
+});
+
+test("application CSV export logs record IDs before returning the contents", async () => {
+  signedInAs(member);
+  Application.find.mockReturnValue({
+    sort: () => ({ lean: async () => [{ _id: APP_ID, fullName: "Synthetic Applicant" }] })
+  });
+  const path = "/export-by-status?statuses=Accepted";
+  const headers = { Authorization: "Bearer t" };
+  const res = await send("GET", path, undefined, headers);
+  expect(res.status).toBe(200);
+  expect(auditSave.mock.instances[0]).toMatchObject({
+    actorId: "verified-actor", action: "applications.exported", resourceIds: [APP_ID]
+  });
+  auditSave.mockRejectedValueOnce(new Error("audit unavailable"));
+  const failed = await send("GET", path, undefined, headers);
+  expect(failed.status).toBe(500);
+  expect(await failed.text()).not.toContain("Synthetic Applicant");
 });

@@ -4,7 +4,7 @@ jest.mock("../config/firebaseAdmin", () => ({
   getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken })
 }));
 jest.mock("../models/Admin", () => {
-  const MockAdmin = jest.fn(function (doc) { Object.assign(this, doc); this.save = mockSave; });
+  const MockAdmin = jest.fn(function (doc) { Object.assign(this, { _id: "new-admin-id" }, doc); this.save = mockSave; });
   MockAdmin.find = jest.fn();
   MockAdmin.findOne = jest.fn();
   MockAdmin.findOneAndUpdate = jest.fn();
@@ -13,13 +13,21 @@ jest.mock("../models/Admin", () => {
 jest.mock("../models/User", () => ({ findOneAndUpdate: jest.fn() }));
 
 const http = require("http");
+const mongoose = require("mongoose");
+const session = {};
+jest.spyOn(mongoose.connection, "transaction").mockImplementation(async (callback) => {
+  await callback(session);
+  return { ok: 1 };
+});
+const AuditLog = require("../models/AuditLog");
+const auditSave = jest.spyOn(AuditLog.prototype, "save").mockResolvedValue();
 const express = require("express");
 const Admin = require("../models/Admin");
 const adminRoutes = require("../routes/admin");
 
 const SUPER = { email: "super@ucsd.edu", name: "S", role: "super_admin", permissions: {}, isActive: true };
 const MANAGER = { email: "mgr@ucsd.edu", name: "M", role: "admin", permissions: { canManageAdmins: true }, isActive: true };
-const REGULAR = { email: "reg@ucsd.edu", name: "R", role: "admin", permissions: { canManageAdmins: false }, isActive: true };
+const REGULAR = { _id: "regular-id", email: "reg@ucsd.edu", name: "R", role: "admin", permissions: { canManageAdmins: false }, isActive: true };
 
 let server;
 let base;
@@ -46,7 +54,7 @@ beforeEach(() => {
 
 // Signs the request in as `caller`; Admin.findOne answers the auth lookup first, then `target` (if any)
 const signInAs = (caller, target) => {
-  mockVerifyIdToken.mockResolvedValue({ email: caller.email, email_verified: true });
+  mockVerifyIdToken.mockResolvedValue({ email: caller.email, email_verified: true, uid: "verified-actor" });
   Admin.findOne.mockImplementation(async (q) => {
     if (q.isActive && q.email === caller.email) return { ...caller, save: mockSave };
     if (target && q.email === target.email) return target;
@@ -119,6 +127,7 @@ test("a super admin can create an admin; email is normalized and createdBy is th
   signInAs(SUPER);
   const res = await call("POST", "/", { email: " New@UCSD.edu ", name: "N", role: "admin", permissions: { canAddComments: true, bogus: 1 } });
   expect(res.status).toBe(201);
+  expect(auditSave.mock.instances[0]).toMatchObject({ action: "admin.created", actorId: "verified-actor", resourceIds: ["new-admin-id"] });
   const created = Admin.mock.calls[0][0];
   expect(created).toMatchObject({ email: "new@ucsd.edu", name: "N", role: "admin", createdBy: SUPER.email });
   expect(created.permissions).toEqual({ canAddComments: true });
@@ -147,7 +156,9 @@ test("PUT applies only allowlisted fields and never renames the target", async (
   });
   expect(res.status).toBe(200);
   const [filter, update] = Admin.findOneAndUpdate.mock.calls[0];
-  expect(filter).toEqual({ email: "reg@ucsd.edu" });
+  expect(filter).toEqual({ _id: REGULAR._id, email: REGULAR.email, role: REGULAR.role });
+  expect(auditSave.mock.instances[0]).toMatchObject({ action: "admin.updated", resourceIds: [REGULAR._id] });
+  expect(auditSave).toHaveBeenCalledWith({ session });
   expect(update).toEqual({ $set: { "permissions.canAddComments": true } });
 });
 
@@ -188,4 +199,14 @@ describe("/check", () => {
 test("the unauthenticated /permissions/:email lookup is gone", async () => {
   const res = await call("GET", "/permissions/super@ucsd.edu", null, false);
   expect(res.status).toBe(404);
+});
+
+
+test("deactivating an admin writes an audit entry for the target", async () => {
+  signInAs(SUPER, REGULAR);
+  Admin.findOneAndUpdate.mockResolvedValue({ ...REGULAR, isActive: false });
+  expect((await call("DELETE", "/" + REGULAR.email)).status).toBe(200);
+  expect(auditSave.mock.instances[0]).toMatchObject({
+    actorId: "verified-actor", action: "admin.deactivated", resourceIds: [REGULAR._id]
+  });
 });

@@ -1,3 +1,4 @@
+const { appendAudit } = require("../services/auditLog");
 const express = require("express");
 const router = express.Router();
 const CaseGroupAssignment = require("../models/CaseGroupAssignment");
@@ -133,6 +134,8 @@ router.get("/export", async (req, res) => {
     });
 
     const csvContent = csvRows.join('\n');
+
+    await appendAudit(req, "caseGroups.exported", assignments.map((assignment) => assignment._id));
 
     // Set response headers for file download
     res.setHeader('Content-Type', 'text/csv');
